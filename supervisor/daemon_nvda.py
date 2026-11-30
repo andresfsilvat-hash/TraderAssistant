@@ -54,6 +54,12 @@ def iniciar_db(ruta):
         motivo TEXT,
         PRIMARY KEY(evento_id, duracion),
         FOREIGN KEY(evento_id) REFERENCES eventos(id)
+    );
+    CREATE TABLE IF NOT EXISTS salud_feed (
+        slot_utc INTEGER PRIMARY KEY, muestreado_utc TEXT NOT NULL,
+        origen TEXT NOT NULL, antiguedad_proveedor_ms INTEGER,
+        antiguedad_recepcion_ms INTEGER, contador_quotes INTEGER,
+        reconexiones INTEGER, valido INTEGER NOT NULL
     );""")
     # Migración aditiva: mantiene íntegro el histórico y sus resultados.
     columnas = {r[1] for r in db.execute("PRAGMA table_info(horizontes)")}
@@ -151,6 +157,27 @@ def observar_candidato_autonomo(db, demo, mercado, ahora):
                 (evento_id, duracion, vencimiento_utc) VALUES (?,?,?)""",
                 (ident, segundos, iso(entrada + timedelta(seconds=segundos))))
     return True
+
+
+def registrar_salud_feed(db, mercado, ahora):
+    """Una muestra de calidad cada 30s. No exige ni guarda credenciales."""
+    slot = int(ahora.timestamp()) // 30 * 30
+    try:
+        proveedor = utc(mercado["last_quote"]["timestamp"])
+        recibido = utc(mercado["last_quote_received_at"])
+        proveedor_ms = round((ahora-proveedor).total_seconds()*1000)
+        recibido_ms = round((ahora-recibido).total_seconds()*1000)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        proveedor_ms = recibido_ms = None
+    valido = int(cotizacion_valida(mercado, ahora) is not None)
+    with db:
+        db.execute("""INSERT OR IGNORE INTO salud_feed
+            (slot_utc, muestreado_utc, origen, antiguedad_proveedor_ms,
+             antiguedad_recepcion_ms, contador_quotes, reconexiones, valido)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (slot, iso(ahora), "ALPACA_IEX", proveedor_ms, recibido_ms,
+             mercado.get("quote_count"), mercado.get("reconnect_count"), valido))
+    return valido
 
 
 def observar_horizontes_independientes(db, mercado, ahora):
@@ -305,6 +332,7 @@ def ejecutar(base, dbpath, reportpath, intervalo=1.0):
                 if mercado.get("symbol") != "NVDA":
                     LOGGER.warning("Se requiere NVDA; símbolo distinto: no se registra")
                 else:
+                    registrar_salud_feed(db, mercado, ahora)
                     observar_horizontes_independientes(db, mercado, ahora)
                 evaluar(db, mercado, datetime.now(timezone.utc))
                 dia = ahora.date()
