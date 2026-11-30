@@ -42,12 +42,44 @@ def auditar(db, *, ahora=None):
     filas = [dict(r) for r in db.execute("""
         SELECT h.evento_id, e.direccion, e.origen, e.entrada_utc,
                h.duracion, h.vencimiento_utc, h.resultado,
-               h.entrada_precio, h.salida_precio
+               h.entrada_precio, h.entrada_cotizada_utc,
+               h.salida_precio, h.salida_cotizada_utc
         FROM horizontes h JOIN eventos e ON e.id=h.evento_id
         ORDER BY e.entrada_utc, h.duracion
     """)]
     if any(r["resultado"] not in VALIDOS for r in filas):
         raise ValueError("Estado desconocido en SQLite")
+    # Auditoría de la duración observada, no solamente la duración programada.
+    # IEX HTTP recibe una muestra con marca temporal del proveedor, que puede
+    # llegar más tarde que el momento de entrada/vencimiento programado.
+    desfases = []
+    for r in filas:
+        if not r["entrada_cotizada_utc"] or not r["salida_cotizada_utc"]:
+            continue
+        entrada_prog = datetime.fromisoformat(
+            r["entrada_utc"].replace("Z", "+00:00"))
+        salida_prog = datetime.fromisoformat(
+            r["vencimiento_utc"].replace("Z", "+00:00"))
+        entrada_obs = datetime.fromisoformat(
+            r["entrada_cotizada_utc"].replace("Z", "+00:00"))
+        salida_obs = datetime.fromisoformat(
+            r["salida_cotizada_utc"].replace("Z", "+00:00"))
+        if any(t.tzinfo is None for t in
+               (entrada_prog, salida_prog, entrada_obs, salida_obs)):
+            raise ValueError("Marca temporal sin zona")
+        entrada_retraso = (entrada_obs - entrada_prog).total_seconds()
+        salida_retraso = (salida_obs - salida_prog).total_seconds()
+        intervalo_real = (salida_obs - entrada_obs).total_seconds()
+        desfases.append({
+            "evento_id": r["evento_id"],
+            "duracion_programada_segundos": r["duracion"],
+            "entrada_desfase_segundos": round(entrada_retraso, 3),
+            "salida_desfase_segundos": round(salida_retraso, 3),
+            "duracion_observada_segundos": round(intervalo_real, 3),
+            "desvio_duracion_segundos": round(intervalo_real-r["duracion"], 3),
+            "fuera_tolerancia": not (
+                0 <= entrada_retraso <= 6 and 0 <= salida_retraso <= 6),
+        })
     eventos = {r["evento_id"] for r in filas}
     totales = Counter(r["resultado"] for r in filas)
     resumen = {k: totales[k] for k in sorted(VALIDOS)}
@@ -76,6 +108,7 @@ def auditar(db, *, ahora=None):
         "por_direccion": agrupar(filas, "direccion"),
         "por_origen": agrupar(filas, "origen"),
         "pendientes_fuera_de_plazo": tardios,
+        "auditoria_tiempos_cotizaciones": desfases,
         "nota_muestra": "Los horizontes de un mismo candidato están correlacionados; no contarlos como señales independientes.",
     }
 
