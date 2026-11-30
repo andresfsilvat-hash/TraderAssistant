@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-VALIDOS = {"ACIERTO", "FALLO", "EMPATE", "PENDIENTE", "NO_EVALUABLE"}
+VALIDOS = {"ACIERTO", "FALLO", "EMPATE", "PENDIENTE", "NO_EVALUABLE", "ESPERAR"}
 
 
 def tasa(fila):
@@ -39,8 +39,11 @@ def agrupar(filas, columna):
 def auditar(db, *, ahora=None):
     ahora = ahora or datetime.now(timezone.utc)
     db.row_factory = sqlite3.Row
-    filas = [dict(r) for r in db.execute("""
-        SELECT h.evento_id, e.direccion, e.origen, e.entrada_utc,
+    columnas = {r[1] for r in db.execute("PRAGMA table_info(horizontes)")}
+    direccion = ("COALESCE(h.direccion_predicha,e.direccion)"
+                 if "direccion_predicha" in columnas else "e.direccion")
+    filas = [dict(r) for r in db.execute(f"""
+        SELECT h.evento_id, {direccion} AS direccion, e.origen, e.entrada_utc,
                h.duracion, h.vencimiento_utc, h.resultado,
                h.entrada_precio, h.entrada_cotizada_utc,
                h.salida_precio, h.salida_cotizada_utc
@@ -106,6 +109,9 @@ def auditar(db, *, ahora=None):
         "tasa_global_evaluaciones_pct": tasa(p),
         "por_duracion_segundos": agrupar(filas, "duracion"),
         "por_direccion": agrupar(filas, "direccion"),
+        "por_duracion_y_direccion": agrupar(
+            [dict(r, duracion_direccion=f"{r['duracion']}/{r['direccion']}")
+             for r in filas], "duracion_direccion"),
         "por_origen": agrupar(filas, "origen"),
         "pendientes_fuera_de_plazo": tardios,
         "auditoria_tiempos_cotizaciones": desfases,
