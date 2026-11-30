@@ -51,6 +51,54 @@ def _firma(direccion, bruto):
     return hashlib.sha256(firma.encode("utf-8")).hexdigest()[:16], sorted(filas)
 
 
+
+def analizar_independientes(db):
+    """Agrupa por (duración, dirección pronosticada, patrón), no por evento MIXTA."""
+    columnas = {r[1] for r in db.execute("PRAGMA table_info(horizontes)")}
+    if not {"direccion_predicha", "evidencia_horizonte_json"} <= columnas:
+        return {}
+    filas = db.execute("""
+        SELECT h.duracion, h.direccion_predicha, h.evidencia_horizonte_json,
+               h.resultado, e.entrada_utc
+        FROM horizontes h JOIN eventos e ON e.id=h.evento_id
+        WHERE e.origen='ALPACA_IEX_5H'
+        ORDER BY e.entrada_utc
+    """).fetchall()
+    grupos = defaultdict(list)
+    for duracion, direccion, texto, resultado, momento in filas:
+        try:
+            data = json.loads(texto or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        evidencia = data.get("evidencia") if isinstance(data, dict) else None
+        patron = (evidencia or {}).get("patron") if isinstance(evidencia, dict) else None
+        # ESPERAR puede carecer de evidencia; queda agrupado por motivo.
+        if not isinstance(patron, str) or not patron:
+            patron = "ESPERAR|" + str(data.get("motivo", "sin_evidencia"))
+        grupos[(duracion, direccion, patron)].append((momento, resultado))
+    salida = {}
+    for (duracion, direccion, patron), casos in grupos.items():
+        tiempos = sorted(_time(t) for t, _ in casos)
+        separaciones = [round((b-a).total_seconds(), 3)
+                        for a, b in zip(tiempos, tiempos[1:])]
+        cuenta = Counter(estado for _, estado in casos)
+        aciertos, fallos = cuenta["ACIERTO"], cuenta["FALLO"]
+        firma = hashlib.sha256(
+            f"{duracion}|{direccion}|{patron}".encode("utf-8")).hexdigest()[:16]
+        salida[firma] = {
+            "duracion_segundos": duracion, "prediccion": direccion,
+            "patron": patron, "veces_detectado": len(casos),
+            "intervalos_repeticion_segundos": separaciones,
+            "mediana_repeticion_segundos": median(separaciones) if separaciones else None,
+            "primera_aparicion_utc": tiempos[0].isoformat(),
+            "ultima_aparicion_utc": tiempos[-1].isoformat(),
+            "resultados": dict(cuenta),
+            "tasa_acierto_pct": round(100*aciertos/(aciertos+fallos), 2)
+                if (aciertos+fallos) else None,
+        }
+    return dict(sorted(salida.items(), key=lambda x: -x[1]["veces_detectado"]))
+
+
 def analizar(db):
     """Una ocurrencia por evento original; horizontes son resultados correlacionados."""
     db.row_factory = sqlite3.Row
@@ -106,6 +154,7 @@ def analizar(db):
         "candidatos_total": len(events),
         "candidatos_sin_evidencia_para_patron": sin_firma,
         "patrones_distintos": len(results),
+        "patrones_independientes": analizar_independientes(db),
         "patrones": dict(sorted(results.items(),
                               key=lambda pair: -pair[1]["veces_detectado"])),
         "advertencia": "La recurrencia es descriptiva, no prueba de capacidad predictiva.",
