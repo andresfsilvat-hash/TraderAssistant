@@ -101,7 +101,8 @@ def observar_candidato_autonomo(db, demo, mercado, ahora):
         return False
     if demo.get("operativa_autorizada") is not False:
         return False
-    candidato = demo.get("candidato_actual")
+    # Usar exclusivamente el candidato original, sin filtro del selector manual.
+    candidato = demo.get("candidato_supervisor")
     if not isinstance(candidato, dict) or candidato.get("disponible") is not True:
         return False
     if candidato.get("direccion") not in ("SUBE", "BAJA"):
