@@ -174,6 +174,32 @@ class CincoHorizontesSupervisor(unittest.TestCase):
             r[1] for r in nuevo.execute("PRAGMA table_info(horizontes)")})
         self.assertEqual(1,reporte(nuevo)["duraciones_segundos"]["60"]["ACIERTO"])
 
+    def test_feed_real_minusculas_no_bloquea_senales(self):
+        puntos = []
+        for k in range(-305, 1, 5):
+            puntos.append({"time": int(self.t.timestamp())+k,
+                           "value": 100 + 0.005*k})
+        m = mercado(self.t, 100, puntos)
+        m["feed"] = "iex"  # API real Alpaca usa minúsculas
+        real = predecir_horizontes(m, self.t.timestamp())
+        self.assertEqual(set(real), {str(d) for d in DURACIONES})
+        self.assertTrue(any(p["direccion"] in ("SUBE", "BAJA")
+                            for p in real.values()),
+                        real)
+        self.assertNotEqual("Datos no válidos", real["300"]["motivo"])
+        self.assertTrue(observar_horizontes_independientes(self.db, m, self.t))
+        self.assertEqual(5, self.db.execute(
+            "SELECT COUNT(*) FROM horizontes WHERE direccion_predicha IS NOT NULL"
+        ).fetchone()[0])
+        self.assertEqual(1, self.db.execute(
+            "SELECT COUNT(*) FROM eventos WHERE origen='ALPACA_IEX_5H'"
+        ).fetchone()[0])
+        upper = dict(m, feed="IEX")
+        self.assertEqual(real, predecir_horizontes(upper, self.t.timestamp()))
+        wrong = dict(m, feed="SIP")
+        self.assertTrue(all(v["motivo"] == "Datos no válidos" for v in
+                            predecir_horizontes(wrong, self.t.timestamp()).values()))
+
     def test_cada_horizonte_analiza_su_propia_ventana(self):
         now = self.t
         # Tendencia prolongada a la baja, rebote en los últimos 50s.
