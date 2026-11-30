@@ -9,7 +9,7 @@ from __future__ import annotations
 from math import isfinite, sqrt
 
 DURACIONES = (30, 45, 60, 120, 300)
-VERSION = "iex-5h-prospectivo-exp1"
+VERSION = "iex-5h-prospectivo-exp2"
 MIN_PUNTOS = 5
 # Necesitamos histórico real de cada escala; no extrapolar 30s como 5 min.
 HISTORIAL_MINIMO = 0.70
@@ -84,7 +84,7 @@ def predecir_horizontes(mercado, marca_utc):
     """Cinco decisiones independientes tomadas ANTES de observar resultados."""
     resultado = {str(d): {"direccion": "ESPERAR", "motivo": "Datos no válidos"}
                  for d in DURACIONES}
-    if not isinstance(mercado, dict) or mercado.get("symbol") != "NVDA" or mercado.get("feed") != "IEX":
+    if not isinstance(mercado, dict) or mercado.get("symbol") != "NVDA" or str(mercado.get("feed", "")).strip().upper() != "IEX":
         return resultado
     quote = mercado.get("last_quote") or {}
     try:
