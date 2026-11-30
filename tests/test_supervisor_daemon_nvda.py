@@ -73,7 +73,7 @@ class SupervisorNVDA(unittest.TestCase):
         demo = {
             "modo": "SIMULACION_IEX", "operativa_autorizada": False,
             "vencimiento_seleccionado_segundos": None,
-            "candidato_actual": {
+            "candidato_supervisor": {
                 "disponible": True, "direccion": "BAJA",
                 "vela_id": int(self.start.timestamp()) - 60,
                 "evidencias": [], "puntaje_concordancia": 55,
@@ -96,15 +96,15 @@ class SupervisorNVDA(unittest.TestCase):
     def test_autonomo_rechaza_mercado_cerrado_y_candidato_invalido(self):
         demo = {
             "modo": "SIMULACION_IEX", "operativa_autorizada": False,
-            "candidato_actual": {"disponible": True, "direccion": "SUBE",
+            "candidato_supervisor": {"disponible": True, "direccion": "SUBE",
                 "vela_id": int(self.start.timestamp()) - 60},
         }
         self.assertFalse(observar_candidato_autonomo(
             self.db, demo, mercado(self.start, abierto=False), self.start))
-        demo["candidato_actual"]["disponible"] = False
+        demo["candidato_supervisor"]["disponible"] = False
         self.assertFalse(observar_candidato_autonomo(
             self.db, demo, mercado(self.start), self.start))
-        demo["candidato_actual"]["disponible"] = True
+        demo["candidato_supervisor"]["disponible"] = True
         demo["operativa_autorizada"] = True
         self.assertFalse(observar_candidato_autonomo(
             self.db, demo, mercado(self.start), self.start))
