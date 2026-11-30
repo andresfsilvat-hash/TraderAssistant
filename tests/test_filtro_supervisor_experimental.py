@@ -63,7 +63,7 @@ class FiltroSupervisorExperimental(unittest.TestCase):
         CREATE TABLE eventos(id TEXT, direccion TEXT, origen TEXT, entrada_utc TEXT);
         CREATE TABLE horizontes(
             evento_id TEXT, duracion INTEGER, vencimiento_utc TEXT,
-            resultado TEXT, entrada_precio REAL, salida_precio REAL);
+            resultado TEXT, entrada_precio REAL, entrada_cotizada_utc TEXT, salida_precio REAL, salida_cotizada_utc TEXT);
         """)
         now = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc)
         due = (now - timedelta(minutes=1)).isoformat()
@@ -74,8 +74,8 @@ class FiltroSupervisorExperimental(unittest.TestCase):
                 resultado = "ACIERTO" if event == "e1" else "FALLO"
                 if duracion == 300:
                     resultado = "PENDIENTE"
-                db.execute("INSERT INTO horizontes VALUES(?,?,?,?,?,?)",
-                           (event, duracion, due, resultado, 100, None))
+                db.execute("INSERT INTO horizontes VALUES(?,?,?,?,?,?,?,?)",
+                           (event, duracion, due, resultado, 100, due, None, due))
         report = auditar(db, ahora=now)
         self.assertEqual(2, report["candidatos_unicos"])
         self.assertEqual(10, report["evaluaciones"])
@@ -85,6 +85,32 @@ class FiltroSupervisorExperimental(unittest.TestCase):
         self.assertEqual(50, report["por_duracion_segundos"]["30"]["tasa_acierto_pct"])
         self.assertIn("correlacionados", report["nota_muestra"])
 
+    def test_duracion_observada_usa_timestamps_alpaca(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+        CREATE TABLE eventos(id TEXT, direccion TEXT, origen TEXT, entrada_utc TEXT);
+        CREATE TABLE horizontes(
+            evento_id TEXT, duracion INTEGER, vencimiento_utc TEXT,
+            resultado TEXT, entrada_precio REAL, entrada_cotizada_utc TEXT,
+            salida_precio REAL, salida_cotizada_utc TEXT);
+        """)
+        t = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc)
+        def iso(d): return d.isoformat()
+        db.execute("INSERT INTO eventos VALUES (?,?,?,?)",
+                   ("e1", "SUBE", "ALPACA_IEX", iso(t)))
+        db.execute("INSERT INTO horizontes VALUES (?,?,?,?,?,?,?,?)",
+                   ("e1", 60, iso(t+timedelta(seconds=60)),
+                    "ACIERTO", 100, iso(t+timedelta(seconds=4)),
+                    101, iso(t+timedelta(seconds=62))))
+        r = auditar(db, ahora=t+timedelta(seconds=70))
+        x = r["auditoria_tiempos_cotizaciones"][0]
+        self.assertEqual(58, x["duracion_observada_segundos"])
+        self.assertEqual(-2, x["desvio_duracion_segundos"])
+        self.assertEqual(4, x["entrada_desfase_segundos"])
+        self.assertEqual(2, x["salida_desfase_segundos"])
+        self.assertFalse(x["fuera_tolerancia"])
+
     def test_sin_resueltas_porcentaje_nulo(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
@@ -92,7 +118,7 @@ class FiltroSupervisorExperimental(unittest.TestCase):
         CREATE TABLE eventos(id TEXT, direccion TEXT, origen TEXT, entrada_utc TEXT);
         CREATE TABLE horizontes(
             evento_id TEXT, duracion INTEGER, vencimiento_utc TEXT,
-            resultado TEXT, entrada_precio REAL, salida_precio REAL);
+            resultado TEXT, entrada_precio REAL, entrada_cotizada_utc TEXT, salida_precio REAL, salida_cotizada_utc TEXT);
         """)
         report = auditar(db, ahora=datetime(2026, 11, 30, tzinfo=timezone.utc))
         self.assertIsNone(report["tasa_global_evaluaciones_pct"])
