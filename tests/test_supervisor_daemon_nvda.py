@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from supervisor.daemon_nvda import (
-    DURACIONES, evaluar, iniciar_db, observar_evento, reporte,
+    DURACIONES, evaluar, iniciar_db, observar_evento, observar_candidato_autonomo, reporte,
 )
 
 
@@ -67,6 +67,48 @@ class SupervisorNVDA(unittest.TestCase):
         self.assertFalse(observar_evento(self.db, otro, self.start))
         self.assertFalse(observar_evento(self.db, self.demo,
                          self.start+timedelta(seconds=200)))
+
+
+    def test_autonomo_sin_selector_manual(self):
+        demo = {
+            "modo": "SIMULACION_IEX", "operativa_autorizada": False,
+            "vencimiento_seleccionado_segundos": None,
+            "candidato_actual": {
+                "disponible": True, "direccion": "BAJA",
+                "vela_id": int(self.start.timestamp()) - 60,
+                "evidencias": [], "puntaje_concordancia": 55,
+            },
+            "hipotesis_activa": None,
+        }
+        market = mercado(self.start)
+        self.assertTrue(observar_candidato_autonomo(self.db, demo, market, self.start))
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, market, self.start + timedelta(seconds=1)))
+        evento = self.db.execute(
+            "SELECT direccion,entrada_utc,evidencia_json FROM eventos").fetchone()
+        self.assertEqual("BAJA", evento[0])
+        self.assertEqual(self.start + timedelta(seconds=10),
+                         datetime.fromisoformat(evento[1]))
+        self.assertIn("sin_selector_manual", evento[2])
+        self.assertEqual(5, self.db.execute(
+            "SELECT COUNT(*) FROM horizontes").fetchone()[0])
+
+    def test_autonomo_rechaza_mercado_cerrado_y_candidato_invalido(self):
+        demo = {
+            "modo": "SIMULACION_IEX", "operativa_autorizada": False,
+            "candidato_actual": {"disponible": True, "direccion": "SUBE",
+                "vela_id": int(self.start.timestamp()) - 60},
+        }
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start, abierto=False), self.start))
+        demo["candidato_actual"]["disponible"] = False
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start), self.start))
+        demo["candidato_actual"]["disponible"] = True
+        demo["operativa_autorizada"] = True
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start), self.start))
+        self.assertEqual(0, self.db.execute("SELECT COUNT(*) FROM eventos").fetchone()[0])
 
 
 if __name__ == "__main__":
