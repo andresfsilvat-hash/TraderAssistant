@@ -1,0 +1,27 @@
+name: Publicar supervisor c9282583
+on:
+  push:
+    branches: [release/supervisor-c9282583]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c9282583f371c71ac7b85538120874d2063431c6
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construir, probar y publicar
+        run: |
+          test "$(git rev-parse HEAD)" = "c9282583f371c71ac7b85538120874d2063431c6"
+          image=ghcr.io/andresfsilvat-hash/traderassistant:supervisor-c9282583f371c71ac7b85538120874d2063431c6
+          docker build --label org.opencontainers.image.revision=c9282583f371c71ac7b85538120874d2063431c6 -t "$image" .
+          docker run --rm "$image" python -m unittest discover -s tests -p 'test_*supervisor*.py' -v
+          docker push "$image"
