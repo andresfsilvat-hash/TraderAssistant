@@ -376,6 +376,9 @@ class NVDADemoService:
             # Una vela nueva puede dar otra dirección/duración, pero no abre
             # segunda alerta mientras el vencimiento anterior siga vigente.
             candidate = proponer_hipotesis(market, analysis, ahora_utc=now)
+            # El supervisor observa la hipótesis original sin selección manual;
+            # el panel sigue requiriendo un vencimiento elegido por el usuario.
+            candidato_supervisor = deepcopy(candidate)
             selected = self.vencimiento_seleccionado_segundos
             if selected is None and candidate.get("disponible"):
                 candidate = dict(candidate, disponible=False,
@@ -413,7 +416,9 @@ class NVDADemoService:
                       "modo_vencimiento": "SELECCION_MANUAL_USUARIO",
                       "hipotesis_activa": deepcopy(x), "ultima_hipotesis":
                       deepcopy(self.entries[-1]) if self.entries else None,
-                      "candidato_actual": candidate, "estadisticas": self._stats(),
+                      "candidato_actual": candidate,
+                      "candidato_supervisor": candidato_supervisor,
+                      "estadisticas": self._stats(),
                       "estadisticas_por_duracion": self._stats_by_duration(),
                       "operativa_autorizada": False, "modo": "SIMULACION_IEX",
                       "aviso": "SOLO PRUEBA; NO es precio/vencimiento IQ Option. "
