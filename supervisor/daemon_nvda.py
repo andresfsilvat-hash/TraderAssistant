@@ -16,6 +16,8 @@ import sqlite3
 import time
 from urllib.request import Request, urlopen
 
+from supervisor.predicciones_horizonte import predecir_horizontes, VERSION as VERSION_5H
+
 DURACIONES = (30, 45, 60, 120, 300)
 GRACIA = 6.0
 LOGGER = logging.getLogger("supervisor_nvda")
@@ -53,6 +55,12 @@ def iniciar_db(ruta):
         PRIMARY KEY(evento_id, duracion),
         FOREIGN KEY(evento_id) REFERENCES eventos(id)
     );""")
+    # Migración aditiva: mantiene íntegro el histórico y sus resultados.
+    columnas = {r[1] for r in db.execute("PRAGMA table_info(horizontes)")}
+    if "direccion_predicha" not in columnas:
+        db.execute("ALTER TABLE horizontes ADD COLUMN direccion_predicha TEXT")
+    if "evidencia_horizonte_json" not in columnas:
+        db.execute("ALTER TABLE horizontes ADD COLUMN evidencia_horizonte_json TEXT")
     db.commit()
     return db
 
@@ -145,6 +153,47 @@ def observar_candidato_autonomo(db, demo, mercado, ahora):
     return True
 
 
+def observar_horizontes_independientes(db, mercado, ahora):
+    """Una decisión por 30s y cinco pronósticos por horizonte; nunca bloquea
+    ventanas anteriores. Datos y direcciones se congelan antes de la entrada.
+
+    Si un horizonte dice ESPERAR se conserva en el histórico, sin contarlo como
+    acierto o fallo. No depende del selector visual ni de IQ Option.
+    """
+    if cotizacion_valida(mercado, ahora) is None:
+        return False
+    # Máximo un evento nuevo cada 30s; nunca reprocesar el mismo slot.
+    slot = int(ahora.timestamp()) // 30
+    ident = f"NVDA-5H-SLOT-{slot}"
+    if db.execute("SELECT 1 FROM eventos WHERE id=?", (ident,)).fetchone():
+        return False
+    predicciones = predecir_horizontes(mercado, ahora.timestamp())
+    if not any(p["direccion"] in ("SUBE", "BAJA") for p in predicciones.values()):
+        return False
+    entrada = ahora + timedelta(seconds=10)
+    evidencia = {"version": VERSION_5H, "creado_utc": iso(ahora),
+                 "origen": "MODELO_INDEPENDIENTE_5H_IEX", "predicciones": predicciones,
+                 "sin_ordenes": True}
+    with db:
+        cursor = db.execute("""INSERT OR IGNORE INTO eventos VALUES (?,?,?,?,?,?,?)""",
+            (ident, "NVDA", "MIXTA", iso(entrada), "ALPACA_IEX_5H",
+             json.dumps(evidencia, ensure_ascii=False, sort_keys=True), iso(ahora)))
+        if cursor.rowcount != 1:
+            return False
+        for duracion in DURACIONES:
+            p = predicciones[str(duracion)]
+            direccion = p["direccion"]
+            db.execute("""INSERT INTO horizontes
+                (evento_id, duracion, vencimiento_utc, resultado,
+                 direccion_predicha, evidencia_horizonte_json)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (ident, duracion, iso(entrada+timedelta(seconds=duracion)),
+                 "PENDIENTE" if direccion in ("SUBE", "BAJA") else "ESPERAR",
+                 direccion,
+                 json.dumps(p, ensure_ascii=False, sort_keys=True)))
+    return True
+
+
 def cotizacion_valida(mercado, ahora):
     """MID IEX recibido recientemente, con marca temporal del proveedor."""
     if not isinstance(mercado, dict) or mercado.get("symbol") != "NVDA":
@@ -178,7 +227,8 @@ def evaluar(db, mercado, ahora):
     Si no llega cotización hasta 6 s después del punto objetivo, NO_EVALUABLE.
     La comparación es prospectiva, pero el muestreo HTTP puede perder ticks.
     """
-    rows = db.execute("""SELECT h.evento_id,h.duracion,e.direccion,
+    rows = db.execute("""SELECT h.evento_id,h.duracion,
+                COALESCE(h.direccion_predicha,e.direccion),
                 e.entrada_utc,h.vencimiento_utc,h.entrada_precio
                 FROM horizontes h JOIN eventos e ON e.id=h.evento_id
                 WHERE h.resultado='PENDIENTE'""").fetchall()
@@ -224,7 +274,7 @@ def reporte(db):
     filas = db.execute("""SELECT duracion, resultado, COUNT(*) FROM horizontes
                           GROUP BY duracion, resultado ORDER BY duracion""").fetchall()
     datos = {str(d): {"ACIERTO": 0, "FALLO": 0, "EMPATE": 0,
-                       "NO_EVALUABLE": 0, "PENDIENTE": 0} for d in DURACIONES}
+                       "NO_EVALUABLE": 0, "PENDIENTE": 0, "ESPERAR": 0} for d in DURACIONES}
     for duracion, resultado, n in filas:
         datos[str(duracion)][resultado] = n
     for item in datos.values():
@@ -255,8 +305,7 @@ def ejecutar(base, dbpath, reportpath, intervalo=1.0):
                 if mercado.get("symbol") != "NVDA":
                     LOGGER.warning("Se requiere NVDA; símbolo distinto: no se registra")
                 else:
-                    demo = obtener(base, "/api/v5/demo")
-                    observar_candidato_autonomo(db, demo, mercado, ahora)
+                    observar_horizontes_independientes(db, mercado, ahora)
                 evaluar(db, mercado, datetime.now(timezone.utc))
                 dia = ahora.date()
                 if dia != anterior:
