@@ -17,7 +17,13 @@ IEX con hora del proveedor y recepción fresca, con tolerancia máxima de
 `NO_EVALUABLE`. Todos los tiempos se guardan en UTC.
 
 El panel conserva su lógica de vencimiento manual; el supervisor NO la modifica.
-Su captura autónoma consume `candidato_actual` del endpoint demo, en lugar de
+En la API nueva se utiliza `candidato_supervisor` (sin bloqueo por selector);
+con la API antigua que ya está en TrueNAS también se admite `candidato_actual`
+solo cuando su único bloqueo sea exactamente la selección manual pendiente.
+Otros bloqueos, mercado cerrado, cotizaciones antiguas o señales inválidas no se omiten.
+Esto permite iniciar un servicio independiente sin reiniciar el panel actual.
+Su captura autónoma consume `candidato_supervisor` (o el candidato de la API
+anterior con bloqueo exclusivamente manual) en lugar de
 `hipotesis_activa` o `ultima_hipotesis`. Solo registra cuando la API devuelve
 `modo=SIMULACION_IEX`, `operativa_autorizada=false`, vela nueva y precio IEX
 fresco con mercado abierto. El identificador estable por vela evita duplicados
