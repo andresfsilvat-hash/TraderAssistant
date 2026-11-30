@@ -101,8 +101,17 @@ def observar_candidato_autonomo(db, demo, mercado, ahora):
         return False
     if demo.get("operativa_autorizada") is not False:
         return False
-    # Usar exclusivamente el candidato original, sin filtro del selector manual.
+    # API nueva: candidato original independiente del selector manual.
+    # API anterior en NAS: candidato_actual solo pierde disponible por
+    # seleccionar vencimiento; conservar la evaluación original ya validada.
     candidato = demo.get("candidato_supervisor")
+    if candidato is None:
+        candidato = demo.get("candidato_actual")
+        if (isinstance(candidato, dict)
+                and candidato.get("disponible") is False
+                and candidato.get("motivo") == "Selecciona primero el vencimiento en el panel NVIDIA."
+                and demo.get("vencimiento_seleccionado_segundos") is None):
+            candidato = dict(candidato, disponible=True)
     if not isinstance(candidato, dict) or candidato.get("disponible") is not True:
         return False
     if candidato.get("direccion") not in ("SUBE", "BAJA"):
