@@ -93,6 +93,38 @@ class SupervisorNVDA(unittest.TestCase):
         self.assertEqual(5, self.db.execute(
             "SELECT COUNT(*) FROM horizontes").fetchone()[0])
 
+    def test_autonomo_api_anterior_sin_selector_manual(self):
+        demo = {
+            "modo": "SIMULACION_IEX", "operativa_autorizada": False,
+            "vencimiento_seleccionado_segundos": None,
+            "candidato_actual": {
+                "disponible": False,
+                "motivo": "Selecciona primero el vencimiento en el panel NVIDIA.",
+                "direccion": "BAJA",
+                "vela_id": int(self.start.timestamp())-60,
+            },
+        }
+        self.assertTrue(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start), self.start))
+        self.assertEqual(5, self.db.execute(
+            "SELECT COUNT(*) FROM horizontes").fetchone()[0])
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start), self.start))
+
+    def test_autonomo_api_anterior_rechaza_otro_bloqueo(self):
+        demo = {
+            "modo": "SIMULACION_IEX", "operativa_autorizada": False,
+            "vencimiento_seleccionado_segundos": None,
+            "candidato_actual": {
+                "disponible": False,
+                "motivo": "Mercado cerrado",
+                "direccion": "BAJA",
+                "vela_id": int(self.start.timestamp())-60,
+            },
+        }
+        self.assertFalse(observar_candidato_autonomo(
+            self.db, demo, mercado(self.start), self.start))
+
     def test_autonomo_rechaza_mercado_cerrado_y_candidato_invalido(self):
         demo = {
             "modo": "SIMULACION_IEX", "operativa_autorizada": False,
