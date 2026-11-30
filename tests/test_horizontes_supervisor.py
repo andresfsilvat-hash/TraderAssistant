@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 from supervisor.daemon_nvda import (
-    DURACIONES, evaluar, iniciar_db, observar_horizontes_independientes, reporte
+    DURACIONES, evaluar, iniciar_db, observar_horizontes_independientes,
+    registrar_salud_feed, reporte
 )
 from supervisor.predicciones_horizonte import predecir_horizontes
 
@@ -78,6 +79,55 @@ class CincoHorizontesSupervisor(unittest.TestCase):
         ).fetchone()[0])
         self.assertEqual(10, sum(x["PENDIENTE"] for x in
             reporte(self.db)["duraciones_segundos"].values()))
+
+    def test_salud_feed_no_duplica_y_registra_retraso(self):
+        self.assertEqual(1, registrar_salud_feed(
+            self.db, mercado(self.t), self.t))
+        self.assertEqual(1, registrar_salud_feed(
+            self.db, mercado(self.t), self.t+timedelta(seconds=1)))
+        self.assertEqual(1, self.db.execute(
+            "SELECT COUNT(*) FROM salud_feed").fetchone()[0])
+        r=self.db.execute(
+            "SELECT antiguedad_proveedor_ms, valido FROM salud_feed"
+        ).fetchone()
+        self.assertEqual((0,1),r)
+        self.assertEqual(0, registrar_salud_feed(
+            self.db, mercado(self.t, abierto=False),
+            self.t+timedelta(seconds=31)))
+        self.assertEqual(2,self.db.execute(
+            "SELECT COUNT(*) FROM salud_feed").fetchone()[0])
+
+    def test_fallo_por_horizonte_no_reescribe_otros(self):
+        with patch("supervisor.daemon_nvda.predecir_horizontes",
+                   return_value=self._predicciones()):
+            observar_horizontes_independientes(
+                self.db, mercado(self.t), self.t)
+        entry=self.t+timedelta(seconds=10)
+        evaluar(self.db, mercado(entry, 100), entry)
+        for d, precio in ((30, 99), (45, 99), (60, 101),
+                          (120, 99), (300, 101)):
+            close=entry+timedelta(seconds=d)
+            evaluar(self.db, mercado(close, precio), close)
+        got=dict(self.db.execute(
+            "SELECT duracion, resultado FROM horizontes"))
+        self.assertEqual({30:"FALLO",45:"ACIERTO",60:"FALLO",
+                          120:"ACIERTO",300:"ACIERTO"},got)
+
+    def test_patrones_independientes_por_horizonte(self):
+        from supervisor.patrones_nvda import analizar
+        pred=self._predicciones()
+        with patch("supervisor.daemon_nvda.predecir_horizontes",
+                   return_value=pred):
+            observar_horizontes_independientes(self.db, mercado(self.t), self.t)
+            seguir=self.t+timedelta(seconds=31)
+            observar_horizontes_independientes(self.db, mercado(seguir), seguir)
+        out=analizar(self.db)
+        independientes=out["patrones_independientes"]
+        self.assertEqual(5,len(independientes))
+        self.assertTrue(all(item["veces_detectado"]==2
+                            for item in independientes.values()))
+        self.assertTrue(all(item["intervalos_repeticion_segundos"]==[31.0]
+                            for item in independientes.values()))
 
     def test_esperar_se_registra_pero_no_es_fallo(self):
         pred = self._predicciones()
