@@ -90,6 +90,51 @@ def observar_evento(db, demo, ahora):
     return True
 
 
+
+def observar_candidato_autonomo(db, demo, mercado, ahora):
+    """Observación por vela: no depende del selector manual ni del navegador.
+
+    La estrategia existente propone la dirección en candidato_actual. Un mismo
+    candidato da cinco estudios estadísticos; nunca se generan cinco órdenes.
+    """
+    if not isinstance(demo, dict) or demo.get("modo") != "SIMULACION_IEX":
+        return False
+    if demo.get("operativa_autorizada") is not False:
+        return False
+    candidato = demo.get("candidato_actual")
+    if not isinstance(candidato, dict) or candidato.get("disponible") is not True:
+        return False
+    if candidato.get("direccion") not in ("SUBE", "BAJA"):
+        return False
+    vela_id = candidato.get("vela_id")
+    if type(vela_id) is not int or vela_id <= 0:
+        return False
+    if not isinstance(mercado, dict) or mercado.get("symbol") != "NVDA":
+        return False
+    # Solo tomar una vela oficial recientemente cerrada, y una cotización
+    # contemporánea de IEX en horario confirmado por Alpaca.
+    edad = ahora.timestamp() - (vela_id + 60)
+    if not 0 <= edad <= 150 or cotizacion_valida(mercado, ahora) is None:
+        return False
+    ident = f"NVDA-AUTO-1M-{vela_id}"
+    entrada = ahora + timedelta(seconds=10)
+    evidencia = {"origen": "CANDIDATO_AUTONOMO", "vela_id": vela_id,
+                 "candidato": candidato, "observada_utc": iso(ahora),
+                 "sin_selector_manual": True}
+    with db:
+        cursor = db.execute("""INSERT OR IGNORE INTO eventos VALUES (?,?,?,?,?,?,?)""",
+            (ident, "NVDA", candidato["direccion"], iso(entrada),
+             "ALPACA_IEX", json.dumps(evidencia, ensure_ascii=False, sort_keys=True),
+             iso(ahora)))
+        if cursor.rowcount != 1:
+            return False
+        for segundos in DURACIONES:
+            db.execute("""INSERT INTO horizontes
+                (evento_id, duracion, vencimiento_utc) VALUES (?,?,?)""",
+                (ident, segundos, iso(entrada + timedelta(seconds=segundos))))
+    return True
+
+
 def cotizacion_valida(mercado, ahora):
     """MID IEX recibido recientemente, con marca temporal del proveedor."""
     if not isinstance(mercado, dict) or mercado.get("symbol") != "NVDA":
@@ -201,7 +246,7 @@ def ejecutar(base, dbpath, reportpath, intervalo=1.0):
                     LOGGER.warning("Se requiere NVDA; símbolo distinto: no se registra")
                 else:
                     demo = obtener(base, "/api/v5/demo")
-                    observar_evento(db, demo, ahora)
+                    observar_candidato_autonomo(db, demo, mercado, ahora)
                 evaluar(db, mercado, datetime.now(timezone.utc))
                 dia = ahora.date()
                 if dia != anterior:
