@@ -308,9 +308,43 @@ def reporte(db):
         denominador = item["ACIERTO"] + item["FALLO"]
         item["tasa_acierto_pct"] = (round(100*item["ACIERTO"]/denominador, 2)
                                     if denominador else None)
+    cola = db.execute("""SELECT h.evento_id,h.duracion,
+                COALESCE(h.direccion_predicha,e.direccion),h.vencimiento_utc,
+                h.entrada_precio,e.entrada_utc
+                FROM horizontes h JOIN eventos e ON e.id=h.evento_id
+                WHERE h.resultado='PENDIENTE'
+                ORDER BY h.vencimiento_utc LIMIT 100""").fetchall()
+    ultimos = db.execute("""SELECT h.evento_id,h.duracion,
+                COALESCE(h.direccion_predicha,e.direccion),h.resultado,
+                h.entrada_precio,h.salida_precio
+                FROM horizontes h JOIN eventos e ON e.id=h.evento_id
+                WHERE h.resultado<>'PENDIENTE'
+                ORDER BY e.entrada_utc DESC LIMIT 15""").fetchall()
+    salud = db.execute("""SELECT antiguedad_proveedor_ms,
+                antiguedad_recepcion_ms,valido,reconexiones,muestreado_utc
+                FROM salud_feed ORDER BY slot_utc DESC LIMIT 30""").fetchall()
+    calidad = {"muestras_recientes": len(salud),
+               "invalidas": sum(x[2] == 0 for x in salud),
+               "ultimo_retraso_proveedor_ms": salud[0][0] if salud else None,
+               "ultimo_retraso_recepcion_ms": salud[0][1] if salud else None,
+               "reconexiones_ultima_lectura": salud[0][3] if salud else None,
+               "ultima_muestra_utc": salud[0][4] if salud else None}
     return {"fuente": "ALPACA_IEX", "activo": "NVDA", "modo": "SIMULACION",
+            "version_motor": VERSION_5H,
             "eventos_originales": db.execute("SELECT COUNT(*) FROM eventos").fetchone()[0],
-            "duraciones_segundos": datos, "no_son_operaciones_reales": True}
+            "duraciones_segundos": datos, "no_son_operaciones_reales": True,
+            "calidad_feed": calidad,
+            "cola_pendiente_total": db.execute(
+                "SELECT COUNT(*) FROM horizontes WHERE resultado='PENDIENTE'"
+            ).fetchone()[0],
+            "cola_pendiente_hasta_100": [
+                {"evento": a, "segundos": d, "direccion": side,
+                 "vence_utc": exp, "entrada_precio": p, "entrada_utc": ent}
+                for a,d,side,exp,p,ent in cola],
+            "ultimas_evaluaciones": [
+                {"evento": a, "segundos": d, "direccion": side,
+                 "resultado": result, "entrada_precio": pi, "salida_precio": po}
+                for a,d,side,result,pi,po in ultimos]}
 
 
 def obtener(base, ruta):
@@ -335,14 +369,14 @@ def ejecutar(base, dbpath, reportpath, intervalo=1.0):
                     registrar_salud_feed(db, mercado, ahora)
                     observar_horizontes_independientes(db, mercado, ahora)
                 evaluar(db, mercado, datetime.now(timezone.utc))
-                dia = ahora.date()
-                if dia != anterior:
+                ciclo = int(ahora.timestamp()) // 30
+                if ciclo != anterior:
                     reportpath.parent.mkdir(parents=True, exist_ok=True)
                     temporal = reportpath.with_suffix(".tmp")
                     temporal.write_text(json.dumps(reporte(db), ensure_ascii=False, indent=2),
                                         encoding="utf-8")
                     os.replace(temporal, reportpath)
-                    anterior = dia
+                    anterior = ciclo
             except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
                 LOGGER.warning("Ciclo sin datos válidos: %s", type(exc).__name__)
             time.sleep(intervalo)
