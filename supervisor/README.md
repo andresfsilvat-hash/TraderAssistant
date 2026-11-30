@@ -8,16 +8,21 @@ sin IQ Option y sin modificación de la estrategia de TraderAssistant V5.
 No interpreta aciertos IEX como ganancias reales.
 
 El programa `supervisor/daemon_nvda.py` consulta en la red privada los endpoints
-`/api/alpaca/live` y `/api/v5/demo`. Cuando aparece una hipótesis NVDA
-con identificador y entrada programada, crea **cinco evaluaciones de la misma
-hipótesis**: 30, 45, 60, 120 y 300 segundos. Utiliza el punto medio bid/ask
+`/api/alpaca/live` y `/api/v5/demo`. Cuando el endpoint devuelve un **candidato válido de NVIDIA** con vela oficial nueva,
+el supervisor fija automáticamente la entrada simulada 10 segundos después de
+observarlo, sin exigir vencimiento seleccionado en la interfaz. Crea **cinco
+evaluaciones del mismo candidato por vela**: 30, 45, 60, 120 y 300 segundos. Utiliza el punto medio bid/ask
 IEX con hora del proveedor y recepción fresca, con tolerancia máxima de
 6 segundos después de cada momento objetivo; de faltar precio, marca
 `NO_EVALUABLE`. Todos los tiempos se guardan en UTC.
 
-La señal original sigue respetando el vencimiento escogido manualmente
-en el panel. Los cinco horizontes de este supervisor son **observaciones
-estadísticas paralelas**, no cinco operaciones ni recomendaciones.
+El panel conserva su lógica de vencimiento manual; el supervisor NO la modifica.
+Su captura autónoma consume `candidato_actual` del endpoint demo, en lugar de
+`hipotesis_activa` o `ultima_hipotesis`. Solo registra cuando la API devuelve
+`modo=SIMULACION_IEX`, `operativa_autorizada=false`, vela nueva y precio IEX
+fresco con mercado abierto. El identificador estable por vela evita duplicados
+tras un reinicio. Los cinco horizontes son **observaciones estadísticas
+paralelas**, no cinco operaciones ni recomendaciones.
 Las métricas por horizonte comparten hipótesis originales y no deben
 tratarse como ensayos independientes.
 
@@ -74,10 +79,12 @@ La base SQLite es la fuente completa para consultas posteriores. Consultar
 `reporte(db)` para generar resúmenes adicionales. El proceso registra
 errores sin claves, pero es imprescindible configurar seguimiento de salud.
 
-**Importante:** las hipótesis actuales se emiten mediante el endpoint demo;
-hay que comprobar que el servicio origine hipótesis aunque nadie abra
-el navegador. El supervisor consulta ese endpoint continuamente y prueba
-esta ruta, pero debe comprobarse durante una sesión de mercado real.
+**Importante:** el supervisor autónomo consulta `candidato_actual` del endpoint
+demo aunque el vencimiento manual sea nulo. El servidor TrueNAS incluye un hilo
+de observación sin navegador, pero debe comprobarse durante una sesión de mercado
+real que el endpoint devuelva candidatos frescos sin clientes conectados.
+Confirmar también la compatibilidad de la imagen actualmente ejecutada antes de
+activar un contenedor nuevo; no reemplazar ni reiniciar el servicio existente.
 
 ## Riesgos/criterios de aceptación
 
