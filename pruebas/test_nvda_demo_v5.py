@@ -62,6 +62,17 @@ class DemoNVDAEngineTests(unittest.TestCase):
         self.assertIsNone(out["duracion_segundos"])  # el motor no elige duración
         self.assertNotIn("probabilidad", out)
 
+    def test_supervisor_candidate_without_manual_selection(self):
+        standalone = NVDADemoService(path=Path(self.tmp.name)/"sin_selector.json")
+        out = standalone.tick(market(), analysis(), now=T)
+        self.assertIsNone(out["vencimiento_seleccionado_segundos"])
+        self.assertIsNone(out["hipotesis_activa"])
+        self.assertFalse(out["candidato_actual"]["disponible"])
+        self.assertTrue(out["candidato_supervisor"]["disponible"])
+        self.assertEqual(out["candidato_supervisor"]["direccion"], "SUBE")
+        self.assertEqual(out["candidato_supervisor"]["vela_id"], BAR)
+        self.assertFalse(out["operativa_autorizada"])
+
     def test_10s_frozen_schedule_and_no_duplicate_from_poll(self):
         first = self.demo.tick(market(), analysis(), now=T)
         x = first["hipotesis_activa"]
